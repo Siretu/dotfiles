@@ -162,7 +162,7 @@
 	pushInsteadOf = "github:"
 	pushInsteadOf = "git://github.com/"
 
-[url "git://github.com/"]
+[url "https://github.com/"]
 
 	insteadOf = "github:"
 
@@ -172,7 +172,7 @@
 	pushInsteadOf = "gist:"
 	pushInsteadOf = "git://gist.github.com/"
 
-[url "git://gist.github.com/"]
+[url "https://gist.github.com/"]
 
 	insteadOf = "gist:"
 
@@ -203,3 +203,8 @@
         autoSquash = true
         autoStash = true
         updateRefs = true
+
+# Settings for this machine only, such as user.name and user.email.
+# Kept out of the repo; last so it can override anything above.
+[include]
+	path = ~/.gitconfig.local

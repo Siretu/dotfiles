@@ -4,13 +4,13 @@
 
 # Close any open System Preferences panes, to prevent them from overriding
 # settings we’re about to change
-osascript -e 'tell application "System Preferences" to quit'
+osascript -e 'tell application "System Settings" to quit' 2>/dev/null
 
 # Ask for the administrator password upfront
- sudo -v
+sudo -v
 
 # Keep-alive: update existing `sudo` time stamp until `.macos` has finished
- while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null &
+while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null &
 
 ###############################################################################
 # General UI/UX                                                               #
@@ -66,7 +66,9 @@ defaults write NSGlobalDomain NSDocumentSaveNewDocumentsToCloud -bool false
 defaults write com.apple.print.PrintingPrefs "Quit When Finished" -bool true
 
 # Disable the “Are you sure you want to open this application?” dialog
-defaults write com.apple.LaunchServices LSQuarantine -bool false
+# Left off: the dialog is the warning for apps that were downloaded, which
+# matters on machines where scripts and agents download things.
+#defaults write com.apple.LaunchServices LSQuarantine -bool false
 
 # Remove duplicates in the “Open With” menu (also see `lscleanup` alias)
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -kill -r -domain local -domain system -domain user
@@ -95,9 +97,6 @@ defaults write com.apple.helpviewer DevMode -bool true
 # Reveal IP address, hostname, OS version, etc. when clicking the clock
 # in the login window
 sudo defaults write /Library/Preferences/com.apple.loginwindow AdminHostInfo HostName
-
-# Disable Notification Center and remove the menu bar icon
-launchctl unload -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist 2> /dev/null
 
 # Disable automatic capitalization as it’s annoying when typing code
 defaults write NSGlobalDomain NSAutomaticCapitalizationEnabled -bool false
@@ -191,7 +190,8 @@ sudo systemsetup -setrestartfreeze on
 # Sleep the display after 15 minutes
 sudo pmset -a displaysleep 15
 
-# Disable machine sleep while charging
+# Disable machine sleep while charging (desktops are always on power, so they
+# never sleep)
 sudo pmset -c sleep 0
 
 # Set machine sleep to 5 minutes on battery
@@ -208,13 +208,6 @@ sudo systemsetup -setcomputersleep Off > /dev/null
 # 3: Copy RAM to disk so the system state can still be restored in case of a
 #    power failure.
 sudo pmset -a hibernatemode 0
-
-# Remove the sleep image file to save disk space
-sudo rm /private/var/vm/sleepimage
-# Create a zero-byte file instead…
-sudo touch /private/var/vm/sleepimage
-# …and make sure it can’t be rewritten
-sudo chflags uchg /private/var/vm/sleepimage
 
 ###############################################################################
 # Screen                                                                      #
@@ -580,7 +573,8 @@ defaults write com.apple.mail SpellCheckingBehavior -string "NoSpellCheckingEnab
 # Disable Spotlight indexing for any volume that gets mounted and has not yet
 # been indexed before.
 # Use `sudo mdutil -i off "/Volumes/foo"` to stop indexing any volume.
-sudo defaults write /.Spotlight-V100/VolumeConfiguration Exclusions -array "/Volumes"
+# (No longer works: the system volume is read-only.)
+#sudo defaults write /.Spotlight-V100/VolumeConfiguration Exclusions -array "/Volumes"
 # Change indexing order and disable some search results
 # Yosemite-specific search results (remove them if you are using macOS 10.9 or older):
 # 	MENU_DEFINITION
@@ -616,8 +610,10 @@ defaults write com.apple.spotlight orderedItems -array \
 killall mds > /dev/null 2>&1
 # Make sure indexing is enabled for the main volume
 sudo mdutil -i on / > /dev/null
-# Rebuild the index from scratch
-sudo mdutil -E / > /dev/null
+# Rebuild the index from scratch. Left off: it takes hours on a full disk.
+# To keep large folders (builds, caches) out of the index, add them under
+# System Settings → Spotlight → Search Privacy instead.
+#sudo mdutil -E / > /dev/null
 
 ###############################################################################
 # Terminal & iTerm 2                                                          #
@@ -697,52 +693,39 @@ defaults write com.googlecode.iterm2 ClickToSelectCommand -bool false
 # Enable dark theme
 defaults write com.googlecode.iterm2 TabStyleWithAutomaticOption -int 1
 
-# Enable unlimited scrollback
-/usr/libexec/PlistBuddy -c "Set ':New Bookmarks':0:'Unlimited Scrollback' 1" ~/Library/Preferences/com.googlecode.iterm2.plist
-
-# Enable natural text editing key bindings
+# The profile settings below edit iTerm's default profile, which only exists
+# once iTerm has been opened. Re-run this script after the first launch.
 PLIST=~/Library/Preferences/com.googlecode.iterm2.plist
 PB=/usr/libexec/PlistBuddy
 
-# Cmd+Backspace: Delete line (0x15 = Ctrl+U)
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0x7f-0x100000' dict" "$PLIST" 2>/dev/null
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0x7f-0x100000:Action' integer 11" "$PLIST"
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0x7f-0x100000:Text' string '0x15'" "$PLIST"
+if $PB -c "Print ':New Bookmarks:0'" "$PLIST" &> /dev/null; then
+	# Enable unlimited scrollback
+	$PB -c "Delete ':New Bookmarks:0:Unlimited Scrollback'" "$PLIST" &> /dev/null
+	$PB -c "Add ':New Bookmarks:0:Unlimited Scrollback' bool true" "$PLIST"
 
-# Option+Backspace: Delete word (Esc + Backspace)
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0x7f-0x80000' dict" "$PLIST" 2>/dev/null
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0x7f-0x80000:Action' integer 11" "$PLIST"
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0x7f-0x80000:Text' string '0x1b 0x7f'" "$PLIST"
+	# Map a key to an action. Replaces any existing mapping, so this can be
+	# run more than once.
+	# Actions: 10 = send Esc + text, 11 = send hex codes
+	iterm_key() {
+		local entry=":New Bookmarks:0:Keyboard Map:$1"
+		$PB -c "Delete '$entry'" "$PLIST" &> /dev/null
+		$PB -c "Add '$entry' dict" "$PLIST"
+		$PB -c "Add '$entry:Action' integer $2" "$PLIST"
+		$PB -c "Add '$entry:Text' string '$3'" "$PLIST"
+	}
 
-# Option+Left: Move word left (Esc+b)
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf702-0x280000' dict" "$PLIST" 2>/dev/null
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf702-0x280000:Action' integer 10" "$PLIST"
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf702-0x280000:Text' string 'b'" "$PLIST"
-
-# Cmd+Left: Move to line start (Ctrl+A)
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf702-0x300000' dict" "$PLIST" 2>/dev/null
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf702-0x300000:Action' integer 11" "$PLIST"
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf702-0x300000:Text' string '0x1'" "$PLIST"
-
-# Option+Right: Move word right (Esc+f)
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf703-0x280000' dict" "$PLIST" 2>/dev/null
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf703-0x280000:Action' integer 10" "$PLIST"
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf703-0x280000:Text' string 'f'" "$PLIST"
-
-# Cmd+Right: Move to line end (Ctrl+E)
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf703-0x300000' dict" "$PLIST" 2>/dev/null
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf703-0x300000:Action' integer 11" "$PLIST"
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf703-0x300000:Text' string '0x5'" "$PLIST"
-
-# Delete key: Delete char forward (Ctrl+D)
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf728-0x0' dict" "$PLIST" 2>/dev/null
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf728-0x0:Action' integer 11" "$PLIST"
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf728-0x0:Text' string '0x4'" "$PLIST"
-
-# Option+Delete: Delete word forward (Esc+d)
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf728-0x80000' dict" "$PLIST" 2>/dev/null
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf728-0x80000:Action' integer 10" "$PLIST"
-$PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf728-0x80000:Text' string 'd'" "$PLIST"
+	# Natural text editing key bindings
+	iterm_key 0x7f-0x100000 11 '0x15'      # Cmd+Backspace: delete line (Ctrl+U)
+	iterm_key 0x7f-0x80000 11 '0x1b 0x7f'  # Option+Backspace: delete word
+	iterm_key 0xf702-0x280000 10 'b'       # Option+Left: move word left
+	iterm_key 0xf702-0x300000 11 '0x1'     # Cmd+Left: line start (Ctrl+A)
+	iterm_key 0xf703-0x280000 10 'f'       # Option+Right: move word right
+	iterm_key 0xf703-0x300000 11 '0x5'     # Cmd+Right: line end (Ctrl+E)
+	iterm_key 0xf728-0x0 11 '0x4'          # Delete: delete char forward (Ctrl+D)
+	iterm_key 0xf728-0x80000 10 'd'        # Option+Delete: delete word forward
+else
+	echo "iTerm hasn't been opened yet; skipping its profile settings."
+fi
 
 ###############################################################################
 # Time Machine                                                                #
@@ -750,9 +733,6 @@ $PB -c "Add ':New Bookmarks:0:Keyboard Map:0xf728-0x80000:Text' string 'd'" "$PL
 
 # Prevent Time Machine from prompting to use new hard drives as backup volume
 defaults write com.apple.TimeMachine DoNotOfferNewDisksForBackup -bool true
-
-# Disable local Time Machine backups
-hash tmutil &> /dev/null && sudo tmutil disablelocal
 
 ###############################################################################
 # Activity Monitor                                                            #
@@ -825,8 +805,9 @@ defaults write com.apple.SoftwareUpdate ConfigDataInstall -int 1
 # Turn on app auto-update
 defaults write com.apple.commerce AutoUpdate -bool true
 
-# Allow the App Store to reboot machine on macOS updates
-defaults write com.apple.commerce AutoUpdateRestartRequired -bool true
+# Don't let the App Store restart the machine for macOS updates; install
+# those by hand, so a restart never interrupts long-running work
+defaults write com.apple.commerce AutoUpdateRestartRequired -bool false
 
 ###############################################################################
 # Photos                                                                      #
@@ -995,7 +976,6 @@ for app in "Activity Monitor" \
 	"SizeUp" \
 	"Spectacle" \
 	"SystemUIServer" \
-	"Terminal" \
 	"Transmission" \
 	"Tweetbot" \
 	"Twitter" \
